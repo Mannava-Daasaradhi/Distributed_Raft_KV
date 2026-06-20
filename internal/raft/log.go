@@ -81,22 +81,40 @@ func (l *RaftLog) AppendLocal(term int, command []byte) int {
 //
 // TODO(you): implement per Raft paper §5.3 / Figure 2 AppendEntries receiver
 // rules 2–4:
-//   2. Reply false if log doesn't contain an entry at prevLogIndex whose term
-//      matches prevLogTerm.
-//   3. If an existing entry conflicts with a new one (same index, different
-//      term), delete the existing entry and all that follow it.
-//   4. Append any new entries not already in the log.
+//  2. Reply false if log doesn't contain an entry at prevLogIndex whose term
+//     matches prevLogTerm.
+//  3. If an existing entry conflicts with a new one (same index, different
+//     term), delete the existing entry and all that follow it.
+//  4. Append any new entries not already in the log.
 //
 // Return ok=true if the entries were accepted (prev matched), false otherwise.
 // Do NOT blindly truncate — only truncate at the first real conflict, or you
 // will clobber committed entries on a delayed/duplicate RPC (common bug, see
 // README §9).
 func (l *RaftLog) appendFromLeader(prevLogIndex, prevLogTerm int, entries []Entry) (ok bool) {
-	_ = prevLogIndex
-	_ = prevLogTerm
-	_ = entries
-	// TODO(you): replace this stub.
-	return false
+	// Rule 2: we must hold a matching entry at prevLogIndex, or we can't safely
+	// append (Log Matching Property depends on this prefix agreeing).
+	if t, exists := l.TermAt(prevLogIndex); !exists || t != prevLogTerm {
+		return false
+	}
+
+	// Rules 3–4: walk the incoming entries. Skip any that already match (so a
+	// delayed/duplicate RPC is a no-op); at the FIRST index whose term differs,
+	// truncate from there and append the remainder. Never truncate on a match —
+	// that would clobber a committed suffix this RPC simply didn't re-send.
+	for i := range entries {
+		idx := prevLogIndex + 1 + i
+		p := l.pos(idx)
+		if p < len(l.entries) {
+			if l.entries[p].Term == entries[i].Term {
+				continue // identical entry already present
+			}
+			l.entries = l.entries[:p] // first real conflict: drop it and all after
+		}
+		l.entries = append(l.entries, entries[i:]...)
+		break
+	}
+	return true
 }
 
 // compactTo discards entries up to and including index, recording the snapshot

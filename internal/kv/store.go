@@ -53,6 +53,7 @@ func NewStore() *Store {
 //     (a duplicate delivered after the client retried) — do NOT re-apply.
 //   - Otherwise apply SET/GET/DELETE to data, cache the result in sessions, and
 //     return it.
+//
 // GETs with no ClientID are linearizable reads routed through the log and need
 // no dedup. This is the one piece of "core" in the state machine — the README
 // §4 reference shows the shape, but type it from the paragraph above first.
@@ -65,9 +66,38 @@ func (s *Store) Apply(command []byte) []byte {
 		b, _ := json.Marshal(r)
 		return b
 	}
-	// TODO(you): implement dedup + apply. Stub returns an empty result so the
-	// project compiles and the apply loop runs.
-	r := Result{}
+
+	// Dedup (paper §8): a client retries a write after a leader change, so the
+	// SAME (ClientID, SeqNum) command can be committed and applied more than
+	// once. If we've already applied this client's latest seq, return the cached
+	// result instead of mutating state again. Reads carry no ClientID and skip
+	// this. Assumes per-client monotonic SeqNum.
+	if cmd.ClientID != "" {
+		if sess, ok := s.sessions[cmd.ClientID]; ok && sess.SeqNum == cmd.SeqNum {
+			b, _ := json.Marshal(sess.Result)
+			return b
+		}
+	}
+
+	var r Result
+	switch cmd.Op {
+	case "SET":
+		s.data[cmd.Key] = cmd.Value
+		r = Result{Value: cmd.Value, Found: true}
+	case "GET":
+		v, ok := s.data[cmd.Key]
+		r = Result{Value: v, Found: ok}
+	case "DELETE":
+		_, ok := s.data[cmd.Key]
+		delete(s.data, cmd.Key)
+		r = Result{Found: ok}
+	default:
+		r = Result{Err: "unknown op: " + cmd.Op}
+	}
+
+	if cmd.ClientID != "" {
+		s.sessions[cmd.ClientID] = session{SeqNum: cmd.SeqNum, Result: r}
+	}
 	b, _ := json.Marshal(r)
 	return b
 }

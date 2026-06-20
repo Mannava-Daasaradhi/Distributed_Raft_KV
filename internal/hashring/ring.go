@@ -13,11 +13,11 @@ import (
 // Ring is a consistent-hash ring. Each physical node is placed at `vnodes`
 // positions to smooth distribution.
 type Ring struct {
-	mu       sync.RWMutex
-	vnodes   int
-	points   []uint32          // sorted hash positions on the ring
-	owner    map[uint32]string // position -> physical node id
-	members  map[string]bool
+	mu      sync.RWMutex
+	vnodes  int
+	points  []uint32          // sorted hash positions on the ring
+	owner   map[uint32]string // position -> physical node id
+	members map[string]bool
 }
 
 // New returns a ring with the given number of virtual nodes per physical node.
@@ -48,8 +48,16 @@ func vnodeKey(node string, i int) string { return node + "#" + strconv.Itoa(i) }
 func (r *Ring) Add(node string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_ = node
-	// TODO(you): implement.
+	if r.members[node] {
+		return
+	}
+	r.members[node] = true
+	for i := 0; i < r.vnodes; i++ {
+		p := hash(vnodeKey(node, i))
+		r.owner[p] = node
+		r.points = append(r.points, p)
+	}
+	sort.Slice(r.points, func(i, j int) bool { return r.points[i] < r.points[j] })
 }
 
 // Remove deletes a physical node and all its virtual nodes from the ring.
@@ -57,8 +65,19 @@ func (r *Ring) Add(node string) {
 func (r *Ring) Remove(node string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_ = node
-	// TODO(you): implement.
+	if !r.members[node] {
+		return
+	}
+	delete(r.members, node)
+	kept := r.points[:0]
+	for _, p := range r.points {
+		if r.owner[p] == node {
+			delete(r.owner, p)
+			continue
+		}
+		kept = append(kept, p)
+	}
+	r.points = kept
 }
 
 // Get returns the physical node that owns `key`: the first ring position
@@ -69,9 +88,16 @@ func (r *Ring) Remove(node string) {
 func (r *Ring) Get(key string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	_ = key
-	// TODO(you): implement.
-	return ""
+	if len(r.points) == 0 {
+		return ""
+	}
+	h := hash(key)
+	// First ring position clockwise from h; wrap to the start if past the end.
+	i := sort.Search(len(r.points), func(i int) bool { return r.points[i] >= h })
+	if i == len(r.points) {
+		i = 0
+	}
+	return r.owner[r.points[i]]
 }
 
 // Members returns the current physical nodes (sorted). (Provided.)
