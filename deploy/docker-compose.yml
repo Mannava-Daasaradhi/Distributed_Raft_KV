@@ -1,0 +1,45 @@
+# 5-node Raft cluster. Each node binds :9000 for peer RPC and :8000 for the
+# client HTTP API (mapped to host 8001..8005). Peers reference each other by
+# Docker service name. `docker compose -f deploy/docker-compose.yml up --build`.
+#
+# Definition of Done #1: after startup, `raftctl status` shows exactly 1 LEADER.
+
+services:
+  node0:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["-id=0", "-raft=0.0.0.0:9000", "-http=0.0.0.0:8000",
+              "-peers=1@node1:9000,2@node2:9000,3@node3:9000,4@node4:9000"]
+    ports: ["8001:8000"]
+    networks: [raft]
+
+  node1:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["-id=1", "-raft=0.0.0.0:9000", "-http=0.0.0.0:8000",
+              "-peers=0@node0:9000,2@node2:9000,3@node3:9000,4@node4:9000"]
+    ports: ["8002:8000"]
+    networks: [raft]
+
+  node2:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["-id=2", "-raft=0.0.0.0:9000", "-http=0.0.0.0:8000",
+              "-peers=0@node0:9000,1@node1:9000,3@node3:9000,4@node4:9000"]
+    ports: ["8003:8000"]
+    networks: [raft]
+
+  node3:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["-id=3", "-raft=0.0.0.0:9000", "-http=0.0.0.0:8000",
+              "-peers=0@node0:9000,1@node1:9000,2@node2:9000,4@node4:9000"]
+    ports: ["8004:8000"]
+    networks: [raft]
+
+  node4:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: ["-id=4", "-raft=0.0.0.0:9000", "-http=0.0.0.0:8000",
+              "-peers=0@node0:9000,1@node1:9000,2@node2:9000,3@node3:9000"]
+    ports: ["8005:8000"]
+    networks: [raft]
+
+networks:
+  raft:
+    driver: bridge

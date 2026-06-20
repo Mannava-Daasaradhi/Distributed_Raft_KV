@@ -1,0 +1,14 @@
+# Build output
+/bin/
+*.exe
+*.test
+*.out
+
+# Node persistence / snapshots written at runtime
+*.raftstate
+data/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
