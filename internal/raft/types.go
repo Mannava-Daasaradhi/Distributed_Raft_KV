@@ -33,8 +33,7 @@ type Entry struct {
 }
 
 // ── RPC payloads (Figure 2 and Figure 13) ────────────────────────────────────
-// These structs are mechanical and fully provided; you implement the *handlers*
-// that act on them in node.go.
+// The handlers that act on these live in node.go.
 
 // RequestVote RPC (Figure 2).
 type RequestVoteArgs struct {
@@ -68,8 +67,8 @@ type AppendEntriesReply struct {
 	ConflictTerm  int
 }
 
-// InstallSnapshot RPC (Figure 13). This scaffold sends the snapshot in one
-// shot (no chunking) — fine for a KV store of this size.
+// InstallSnapshot RPC (Figure 13). The snapshot is sent in a single shot (no
+// chunking), which is sufficient for a KV store of this size.
 type InstallSnapshotArgs struct {
 	Term              int
 	LeaderID          int

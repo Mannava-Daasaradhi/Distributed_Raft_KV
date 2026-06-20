@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// Transport is the net/rpc-based peer communication layer. Fully provided —
-// you should not need to touch this to implement the cores. It exposes blocking
+// Transport is the net/rpc-based peer communication layer. It exposes blocking
 // Send* helpers (call them from goroutines) and serves inbound RPCs by
 // delegating to a Node's Handle* methods.
 type Transport struct {

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"raftkv/internal/kv"
+	"github.com/Mannava-Daasaradhi/Distributed_Raft_KV/internal/kv"
 )
 
 func TestPersister_RoundTrip(t *testing.T) {

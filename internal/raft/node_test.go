@@ -5,17 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"raftkv/internal/kv"
+	"github.com/Mannava-Daasaradhi/Distributed_Raft_KV/internal/kv"
 )
 
-// ─────────────────────────────────────────────────────────────────────────────
-// These tests are your spec. They FAIL until you implement the cores in node.go
-// and log.go — that is the point. Run `go test ./internal/raft -run Election -v`
-// and make them green one at a time. Order to tackle them:
-//   1. TestRaftLog_AppendFromLeader  (pure, no networking — start here)
-//   2. TestSingleNodeElectsSelf
-//   3. TestClusterElectsExactlyOneLeader
-// ─────────────────────────────────────────────────────────────────────────────
+// Tests for leader election (Election Safety, §5.2) and the Log Matching
+// property (§5.3). Networked tests spin up real nodes over loopback.
 
 // testCluster wires up n real nodes over loopback with ephemeral ports.
 type testCluster struct {
@@ -92,7 +86,7 @@ func (tc *testCluster) waitForOneLeader(timeout time.Duration) (int, bool) {
 func TestSingleNodeElectsSelf(t *testing.T) {
 	tc := newTestCluster(t, 1)
 	if _, ok := tc.waitForOneLeader(2 * time.Second); !ok {
-		t.Fatalf("single node never became leader — implement startElection() (paper §5.2)")
+		t.Fatal("single node did not elect itself within 2s")
 	}
 }
 
@@ -100,7 +94,7 @@ func TestClusterElectsExactlyOneLeader(t *testing.T) {
 	tc := newTestCluster(t, 3)
 	leader, ok := tc.waitForOneLeader(3 * time.Second)
 	if !ok {
-		t.Fatalf("no single leader elected — implement RequestVote send/receive + vote counting")
+		t.Fatal("no single leader elected within 3s")
 	}
 	// Election Safety (paper §5.2): at most one leader per term. Give it a beat
 	// and confirm it didn't split-brain.
@@ -135,7 +129,7 @@ func TestRaftLog_AppendFromLeader(t *testing.T) {
 		l := NewRaftLog()
 		l.appendFromLeader(0, 0, []Entry{mk(1, 1), mk(1, 2), mk(1, 3)})
 		// A duplicate/stale AppendEntries that re-sends entry 2 with the SAME
-		// term must NOT delete entry 3 (README §9 classic bug).
+		// term must NOT delete entry 3 (the classic clobber bug).
 		l.appendFromLeader(1, 1, []Entry{mk(1, 2)})
 		if got := l.LastIndex(); got != 3 {
 			t.Fatalf("LastIndex=%d after idempotent re-append, want 3 (do not truncate matching entries)", got)

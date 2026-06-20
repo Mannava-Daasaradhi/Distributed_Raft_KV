@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"raftkv/internal/kv"
+	"github.com/Mannava-Daasaradhi/Distributed_Raft_KV/internal/kv"
 )
 
 func (n *Node) snapshotIndex() int {

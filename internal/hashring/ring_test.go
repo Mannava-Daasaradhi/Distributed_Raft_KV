@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// These fail until you implement Add/Remove/Get. Start here for an easy,
-// self-contained core before the Raft networking ones.
+// Tests for the consistent-hash ring: stable key mapping and minimal rehash on
+// membership change.
 
 func TestRing_GetIsStableAndCovers(t *testing.T) {
 	r := New(150)
@@ -51,5 +51,29 @@ func TestRing_MinimalRehashOnAdd(t *testing.T) {
 	// Consistent hashing guarantees this is ~1/N; allow slack for variance.
 	if frac > 0.45 {
 		t.Fatalf("rehash moved %.0f%% of keys; consistent hashing should move ~25%%", frac*100)
+	}
+}
+
+func TestRing_RemoveNode(t *testing.T) {
+	r := New(150)
+	for _, n := range []string{"node-a", "node-b", "node-c"} {
+		r.Add(n)
+	}
+	r.Remove("node-b")
+
+	if got := r.Members(); len(got) != 2 {
+		t.Fatalf("members after remove = %v, want 2", got)
+	}
+	// No key may map to the removed node anymore.
+	for i := 0; i < 500; i++ {
+		if owner := r.Get(fmt.Sprintf("key-%d", i)); owner == "node-b" {
+			t.Fatalf("key-%d still maps to removed node-b", i)
+		}
+	}
+	// Removing every node leaves an empty ring.
+	r.Remove("node-a")
+	r.Remove("node-c")
+	if owner := r.Get("anything"); owner != "" {
+		t.Fatalf("empty ring returned %q, want \"\"", owner)
 	}
 }

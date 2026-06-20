@@ -1,21 +1,26 @@
 // Command raftkvd runs one Raft + KV node: a Raft RPC listener for peers and an
-// HTTP API for clients. Wiring is fully provided; the consensus behavior comes
-// from the internal/raft cores you implement.
+// HTTP API for clients. It wires together the Raft node, the KV state machine,
+// the transport, and the HTTP handlers, and handles graceful shutdown.
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
-	"raftkv/internal/kv"
-	"raftkv/internal/raft"
+	"github.com/Mannava-Daasaradhi/Distributed_Raft_KV/internal/kv"
+	"github.com/Mannava-Daasaradhi/Distributed_Raft_KV/internal/raft"
 )
 
 func main() {
@@ -31,7 +36,8 @@ func main() {
 
 	peers, err := parsePeers(*peersFlag)
 	if err != nil {
-		log.Fatalf("bad -peers: %v", err)
+		slog.Error("invalid -peers flag", "err", err)
+		os.Exit(2)
 	}
 
 	store := kv.NewStore()
@@ -44,7 +50,7 @@ func main() {
 
 	go func() {
 		if err := transport.Serve(*raftAddr, node); err != nil {
-			log.Fatalf("raft transport: %v", err)
+			slog.Error("raft transport stopped", "err", err)
 		}
 	}()
 
@@ -52,7 +58,7 @@ func main() {
 	go cm.drain(node.ApplyCh())
 
 	node.Start()
-	log.Printf("node %d: raft=%s http=%s peers=%v", *id, *raftAddr, *httpAddr, peers)
+	slog.Info("node started", "id", *id, "raft", *raftAddr, "http", *httpAddr, "peers", len(peers))
 
 	api := &apiServer{node: node, cm: cm}
 	mux := http.NewServeMux()
@@ -60,8 +66,35 @@ func main() {
 	mux.HandleFunc("/delete", api.handleDelete)
 	mux.HandleFunc("/get", api.handleGet)
 	mux.HandleFunc("/status", api.handleStatus)
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
-	log.Fatal(http.ListenAndServe(*httpAddr, mux))
+	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	srv := &http.Server{
+		Addr:         *httpAddr,
+		Handler:      mux,
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	// Graceful shutdown: stop Raft loops and drain in-flight HTTP on SIGINT/SIGTERM.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("http server stopped", "err", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	slog.Info("shutting down")
+	node.Stop()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("http shutdown error", "err", err)
+	}
 }
 
 func parsePeers(s string) ([]raft.Peer, error) {

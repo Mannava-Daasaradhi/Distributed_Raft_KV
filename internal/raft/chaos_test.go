@@ -4,13 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"raftkv/internal/kv"
+	"github.com/Mannava-Daasaradhi/Distributed_Raft_KV/internal/kv"
 )
 
-// The capstone. This is the project's Definition of Done expressed as a test:
-// kill the leader, a new one must appear in < 2s, and committed data survives.
-// It exercises election + replication + apply end to end, so make the unit
-// tests green first.
+// End-to-end test of the headline guarantee: kill the leader and a new one must
+// appear in < 2s with committed data intact. Exercises election, replication,
+// and apply together.
 
 func (tc *testCluster) leaderNode() *Node {
 	for _, n := range tc.nodes {

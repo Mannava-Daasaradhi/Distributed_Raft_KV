@@ -2,7 +2,7 @@ package raft
 
 // RaftLog is the replicated log with snapshot support.
 //
-// Indexing model (read this before you touch the cores):
+// Indexing model:
 //   - Log indices are 1-based in the paper. We keep a sentinel entry at slot 0
 //     of `entries` whose Index/Term equal the snapshot's lastIncluded* values,
 //     so `entries[0]` is always a valid "anchor" even after compaction.
@@ -10,8 +10,7 @@ package raft
 //   - Indices <= lastIncludedIndex have been compacted into the snapshot and
 //     are no longer materialized.
 //
-// The accessors below are mechanical and provided. The Log Matching enforcement
-// (truncate-on-conflict, append) is yours — see appendFromLeader().
+// Log Matching enforcement (truncate-on-conflict, append) lives in appendFromLeader().
 type RaftLog struct {
 	entries           []Entry
 	lastIncludedIndex int
@@ -70,27 +69,23 @@ func (l *RaftLog) Slice(from int) []Entry {
 
 // AppendLocal appends a command as a new entry at the next index with the given
 // term and returns the new entry's index. Used by the leader in Propose().
-// (Provided — this is leader-local bookkeeping, not the matching rule.)
 func (l *RaftLog) AppendLocal(term int, command []byte) int {
 	idx := l.LastIndex() + 1
 	l.entries = append(l.entries, Entry{Term: term, Index: idx, Command: command})
 	return idx
 }
 
-// appendFromLeader enforces the Log Matching Property for an AppendEntries RPC.
+// appendFromLeader enforces the Log Matching Property for an AppendEntries RPC
+// (Raft paper §5.3 / Figure 2, AppendEntries receiver rules 2–4):
 //
-// TODO(you): implement per Raft paper §5.3 / Figure 2 AppendEntries receiver
-// rules 2–4:
-//  2. Reply false if log doesn't contain an entry at prevLogIndex whose term
-//     matches prevLogTerm.
-//  3. If an existing entry conflicts with a new one (same index, different
-//     term), delete the existing entry and all that follow it.
-//  4. Append any new entries not already in the log.
+//  2. Reject if the log has no entry at prevLogIndex matching prevLogTerm.
+//  3. On the first existing entry that conflicts with a new one (same index,
+//     different term), delete it and everything after it.
+//  4. Append any new entries not already present.
 //
-// Return ok=true if the entries were accepted (prev matched), false otherwise.
-// Do NOT blindly truncate — only truncate at the first real conflict, or you
-// will clobber committed entries on a delayed/duplicate RPC (common bug, see
-// README §9).
+// It returns true iff prev matched (entries accepted). Truncation happens only
+// at the first real conflict — never on a matching entry — so a delayed or
+// duplicate RPC cannot clobber a committed suffix.
 func (l *RaftLog) appendFromLeader(prevLogIndex, prevLogTerm int, entries []Entry) (ok bool) {
 	// Rule 2: we must hold a matching entry at prevLogIndex, or we can't safely
 	// append (Log Matching Property depends on this prefix agreeing).
@@ -118,7 +113,7 @@ func (l *RaftLog) appendFromLeader(prevLogIndex, prevLogTerm int, entries []Entr
 }
 
 // compactTo discards entries up to and including index, recording the snapshot
-// anchor. (Provided — used by InstallSnapshot and local snapshotting.)
+// anchor. Used by InstallSnapshot and local snapshotting.
 func (l *RaftLog) compactTo(index, term int) {
 	if index <= l.lastIncludedIndex {
 		return

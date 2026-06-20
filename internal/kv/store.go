@@ -45,18 +45,11 @@ func NewStore() *Store {
 	}
 }
 
-// Apply executes one committed command. It MUST be deterministic and idempotent
-// across retries of the same (ClientID, SeqNum).
-//
-// TODO(you): implement linearizable-semantics dedup per paper §8:
-//   - If sessions[ClientID].SeqNum == cmd.SeqNum, return the cached result
-//     (a duplicate delivered after the client retried) — do NOT re-apply.
-//   - Otherwise apply SET/GET/DELETE to data, cache the result in sessions, and
-//     return it.
-//
-// GETs with no ClientID are linearizable reads routed through the log and need
-// no dedup. This is the one piece of "core" in the state machine — the README
-// §4 reference shows the shape, but type it from the paragraph above first.
+// Apply executes one committed command. It is deterministic and idempotent
+// across retries of the same (ClientID, SeqNum), giving linearizable write
+// semantics (Raft paper §8): a write retried after a leader change is applied
+// at most once, and the cached result is returned to the duplicate. GETs carry
+// no ClientID and are not deduplicated.
 func (s *Store) Apply(command []byte) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -117,7 +110,7 @@ type snapshot struct {
 	Sessions map[string]session `json:"sessions"`
 }
 
-// Snapshot serializes the full state for log compaction. (Provided.)
+// Snapshot serializes the full state for log compaction.
 func (s *Store) Snapshot() []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -126,7 +119,7 @@ func (s *Store) Snapshot() []byte {
 	return b
 }
 
-// Restore replaces state from a snapshot. (Provided.)
+// Restore replaces state from a snapshot.
 func (s *Store) Restore(b []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

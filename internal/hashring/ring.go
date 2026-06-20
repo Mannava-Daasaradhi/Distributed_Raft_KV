@@ -32,19 +32,15 @@ func New(vnodes int) *Ring {
 	}
 }
 
-// hash maps an arbitrary string to a ring position. (Provided.)
+// hash maps an arbitrary string to a ring position.
 func hash(s string) uint32 { return crc32.ChecksumIEEE([]byte(s)) }
 
 // vnodeKey is the label hashed for the i-th virtual node of a physical node.
 func vnodeKey(node string, i int) string { return node + "#" + strconv.Itoa(i) }
 
-// Add places a physical node on the ring at `vnodes` positions.
-//
-// TODO(you): implement. For i in [0,vnodes): compute p = hash(vnodeKey(node,i)),
-// record owner[p]=node, and insert p into the sorted `points` slice. Mark the
-// node in `members`. Keep `points` sorted (append then sort.Slice, or insert in
-// place). Consistent hashing's whole value is that adding a node only moves
-// ~1/N of keys — verify that with ring_test.go.
+// Add places a physical node on the ring at `vnodes` positions, keeping the
+// position slice sorted. By consistent hashing, adding a node moves only ~1/N
+// of keys.
 func (r *Ring) Add(node string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -60,8 +56,7 @@ func (r *Ring) Add(node string) {
 	sort.Slice(r.points, func(i, j int) bool { return r.points[i] < r.points[j] })
 }
 
-// Remove deletes a physical node and all its virtual nodes from the ring.
-// TODO(you): inverse of Add — drop its positions from `points`/`owner`/`members`.
+// Remove deletes a physical node and all of its virtual nodes from the ring.
 func (r *Ring) Remove(node string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -80,11 +75,9 @@ func (r *Ring) Remove(node string) {
 	r.points = kept
 }
 
-// Get returns the physical node that owns `key`: the first ring position
-// clockwise from hash(key), wrapping around.
-// TODO(you): binary-search `points` (sort.Search) for the first position >=
-// hash(key); wrap to points[0] if none; return owner[that position]. Return ""
-// if the ring is empty.
+// Get returns the physical node that owns `key`: the owner of the first ring
+// position clockwise from hash(key), wrapping around. Returns "" if the ring
+// is empty.
 func (r *Ring) Get(key string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -100,7 +93,7 @@ func (r *Ring) Get(key string) string {
 	return r.owner[r.points[i]]
 }
 
-// Members returns the current physical nodes (sorted). (Provided.)
+// Members returns the current physical nodes, sorted.
 func (r *Ring) Members() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

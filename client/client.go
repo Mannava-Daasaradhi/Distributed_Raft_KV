@@ -1,6 +1,6 @@
-// Package client is a KV client with automatic leader discovery + retry.
-// Fully provided (client-side glue, not Raft core): it talks to the nodes' HTTP
-// API, follows leader redirects, and dedups writes with a per-client seq number.
+// Package client is a KV client with automatic leader discovery and retry. It
+// talks to the nodes' HTTP API, follows leader redirects, and deduplicates
+// writes with a per-client sequence number.
 package client
 
 import (

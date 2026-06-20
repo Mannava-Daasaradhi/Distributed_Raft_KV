@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"raftkv/client"
+	"github.com/Mannava-Daasaradhi/Distributed_Raft_KV/client"
 )
 
 func defaultNodes() []string {

@@ -190,7 +190,7 @@ func (n *Node) maybeSnapshot() {
 	n.persist()
 }
 
-// Start launches the background goroutines. (Provided plumbing.)
+// Start launches the background goroutines: the election ticker and apply loop.
 func (n *Node) Start() {
 	go n.runElectionLoop()
 	go n.runApplyLoop()
@@ -238,8 +238,7 @@ func (n *Node) becomeLeaderLocked() {
 }
 
 // runElectionLoop ticks and triggers an election when the timeout lapses, and
-// sends heartbeats while leader. (Provided scheduler — the actions it calls are
-// the cores.)
+// sends heartbeats while leader.
 func (n *Node) runElectionLoop() {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
@@ -263,7 +262,7 @@ func (n *Node) runElectionLoop() {
 }
 
 // runApplyLoop drains committed-but-unapplied entries into the state machine and
-// publishes results. (Provided — it runs the rule; commitIndex advancement feeds it.)
+// publishes the results to applyCh as commitIndex advances.
 func (n *Node) runApplyLoop() {
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
@@ -298,8 +297,7 @@ func (n *Node) runApplyLoop() {
 func (n *Node) ApplyCh() <-chan ApplyResult { return n.applyCh }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// THE CORES (were TODO). Implemented from Figure 2 + §5. Each block names the
-// paper rule it encodes. Study these, then rewrite them cold for retention.
+// Consensus core. Each method names the Raft paper rule it implements.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // startElection runs the candidate path: §5.2 + Figure 2 "Candidates".
@@ -659,7 +657,7 @@ func (n *Node) Propose(command []byte) (index int, term int, isLeader bool) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Status helpers (provided) — used by /status and raftctl.
+// Observability — used by /status and raftctl.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Status is a snapshot of node state for observability / the DoD checks.

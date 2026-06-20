@@ -1,0 +1,10 @@
+.git
+.github
+bin
+data
+*.md
+!README.md
+*.test
+*.out
+.idea
+.vscode
