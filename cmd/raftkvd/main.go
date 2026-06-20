@@ -24,6 +24,8 @@ func main() {
 		raftAddr  = flag.String("raft", "127.0.0.1:9001", "address to listen on for peer Raft RPCs")
 		httpAddr  = flag.String("http", "127.0.0.1:8001", "address to listen on for the client HTTP API")
 		peersFlag = flag.String("peers", "", "comma-separated id@host:port of OTHER nodes, e.g. 1@127.0.0.1:9002,2@127.0.0.1:9003")
+		dataDir   = flag.String("data", "", "directory for crash-recovery persistence (empty = in-memory)")
+		snapEvery = flag.Int("snapshot", 0, "snapshot+compact after this many applied entries (0 = default)")
 	)
 	flag.Parse()
 
@@ -34,7 +36,11 @@ func main() {
 
 	store := kv.NewStore()
 	transport := raft.NewTransport()
-	node := raft.NewNode(raft.Config{ID: *id, Peers: peers}, store, transport)
+	node := raft.NewNode(raft.Config{
+		ID: *id, Peers: peers,
+		StorageDir:        *dataDir,
+		SnapshotThreshold: *snapEvery,
+	}, store, transport)
 
 	go func() {
 		if err := transport.Serve(*raftAddr, node); err != nil {

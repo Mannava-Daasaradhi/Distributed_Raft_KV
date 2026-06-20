@@ -32,6 +32,13 @@ type Config struct {
 	HeartbeatInterval time.Duration
 	ElectionMin       time.Duration
 	ElectionMax       time.Duration
+
+	// StorageDir, if set, enables disk persistence of Figure-2 persistent state
+	// (currentTerm/votedFor/log/snapshot) under that directory. Empty = in-memory.
+	StorageDir string
+	// SnapshotThreshold is how many applied entries past the last snapshot trigger
+	// a new snapshot + log compaction (§7). 0 → default.
+	SnapshotThreshold int
 }
 
 // DefaultTimeouts: heartbeat 50ms, election 150–300ms (paper's suggested band).
@@ -45,6 +52,9 @@ func DefaultTimeouts(c *Config) {
 	if c.ElectionMax == 0 {
 		c.ElectionMax = 300 * time.Millisecond
 	}
+	if c.SnapshotThreshold == 0 {
+		c.SnapshotThreshold = 10000
+	}
 }
 
 // Node is one Raft server. All fields are guarded by mu unless noted.
@@ -55,10 +65,8 @@ type Node struct {
 	peers []Peer
 
 	// ── Persistent state (Figure 2) ──
-	// NOTE: disk persistence (persist/readPersist) is intentionally omitted from
-	// this scaffold — state lives in memory. It is not needed for the in-process
-	// tests or the Docker Done_When; add it (encode currentTerm/votedFor/log on
-	// every change) if you want crash-recovery. paper §5.3 "persisted state".
+	// Persisted to disk via n.persist() on every change when a persister is set
+	// (Config.StorageDir), so a crashed node recovers its term/vote/log. §5.3.
 	currentTerm int
 	votedFor    int // -1 == none
 	log         *RaftLog
@@ -87,6 +95,10 @@ type Node struct {
 	lastHeartbeat time.Time     // last time we (as leader) broadcast heartbeats
 	electionWait  time.Duration // current randomized election timeout
 
+	// ── Durability ──
+	persister         *Persister // nil = in-memory only
+	snapshotThreshold int
+
 	stopCh chan struct{}
 }
 
@@ -109,8 +121,73 @@ func NewNode(cfg Config, sm StateMachine, t *Transport) *Node {
 		cfg:         cfg,
 		stopCh:      make(chan struct{}),
 	}
+	n.snapshotThreshold = cfg.SnapshotThreshold
+
+	// Durability: open the persister and recover any prior state (§5.3). On a
+	// fresh start Load returns ok=false and we keep the zero-value defaults.
+	if cfg.StorageDir != "" {
+		if ps, err := NewPersister(cfg.StorageDir, cfg.ID); err == nil {
+			n.persister = ps
+			if st, ok, _ := ps.Load(); ok {
+				n.recover(st)
+			}
+		}
+	}
+
 	n.resetElectionTimer()
 	return n
+}
+
+// recover loads persisted state into the node. Caller is single-threaded (NewNode).
+func (n *Node) recover(st persistState) {
+	n.currentTerm = st.CurrentTerm
+	n.votedFor = st.VotedFor
+	if len(st.Entries) > 0 {
+		n.log.entries = st.Entries
+		n.log.lastIncludedIndex = st.LastIncludedIndex
+		n.log.lastIncludedTerm = st.LastIncludedTerm
+	}
+	if len(st.Snapshot) > 0 {
+		n.snapshot = st.Snapshot
+		n.sm.Restore(st.Snapshot)
+	}
+	// Everything through the snapshot is durably applied; volatile pointers start there.
+	n.commitIndex = st.LastIncludedIndex
+	n.lastApplied = st.LastIncludedIndex
+}
+
+// persist writes Figure-2 persistent state to disk. No-op without a persister.
+// Caller holds n.mu. Call it after every change to currentTerm/votedFor/log/snapshot.
+func (n *Node) persist() {
+	if n.persister == nil {
+		return
+	}
+	_ = n.persister.Save(persistState{
+		CurrentTerm:       n.currentTerm,
+		VotedFor:          n.votedFor,
+		Entries:           n.log.entries,
+		LastIncludedIndex: n.log.lastIncludedIndex,
+		LastIncludedTerm:  n.log.lastIncludedTerm,
+		Snapshot:          n.snapshot,
+	})
+}
+
+// maybeSnapshot compacts the log once enough entries have been applied (§7).
+// Caller holds n.mu.
+func (n *Node) maybeSnapshot() {
+	if n.snapshotThreshold <= 0 {
+		return
+	}
+	if n.lastApplied-n.log.lastIncludedIndex < n.snapshotThreshold {
+		return
+	}
+	term, ok := n.log.TermAt(n.lastApplied)
+	if !ok {
+		return
+	}
+	n.snapshot = n.sm.Snapshot()
+	n.log.compactTo(n.lastApplied, term)
+	n.persist()
 }
 
 // Start launches the background goroutines. (Provided plumbing.)
@@ -211,6 +288,7 @@ func (n *Node) runApplyLoop() {
 				}
 				n.mu.Lock()
 			}
+			n.maybeSnapshot()
 			n.mu.Unlock()
 		}
 	}
@@ -237,6 +315,7 @@ func (n *Node) startElection() {
 	n.votedFor = n.id
 	n.leaderID = -1
 	n.resetElectionTimer()
+	n.persist() // term++ and self-vote are persistent state (§5.3)
 
 	term := n.currentTerm
 	lastIdx := n.log.LastIndex()
@@ -273,6 +352,7 @@ func (n *Node) startElection() {
 			}
 			if reply.Term > n.currentTerm {
 				n.becomeFollower(reply.Term) // someone is ahead; step down (§5.1)
+				n.persist()
 				return
 			}
 			if reply.VoteGranted {
@@ -338,6 +418,7 @@ func (n *Node) replicateTo(p Peer, term int) {
 		}
 		if reply.Term > n.currentTerm {
 			n.becomeFollower(reply.Term)
+			n.persist()
 			return
 		}
 		n.matchIndex[p.ID] = args.LastIncludedIndex
@@ -367,6 +448,7 @@ func (n *Node) replicateTo(p Peer, term int) {
 	}
 	if reply.Term > n.currentTerm {
 		n.becomeFollower(reply.Term)
+		n.persist()
 		return
 	}
 	if reply.Success {
@@ -433,8 +515,10 @@ func (n *Node) HandleRequestVote(args *RequestVoteArgs, reply *RequestVoteReply)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
+	dirty := false
 	if args.Term > n.currentTerm {
 		n.becomeFollower(args.Term) // newer term seen — adopt it, clear our vote
+		dirty = true
 	}
 	reply.Term = n.currentTerm
 	reply.VoteGranted = false
@@ -452,6 +536,10 @@ func (n *Node) HandleRequestVote(args *RequestVoteArgs, reply *RequestVoteReply)
 		n.votedFor = args.CandidateID
 		reply.VoteGranted = true
 		n.resetElectionTimer() // granting a vote counts as "heard from" the cluster
+		dirty = true
+	}
+	if dirty {
+		n.persist()
 	}
 }
 
@@ -463,6 +551,7 @@ func (n *Node) HandleAppendEntries(args *AppendEntriesArgs, reply *AppendEntries
 
 	if args.Term > n.currentTerm {
 		n.becomeFollower(args.Term)
+		n.persist() // persist the term/vote change even if the log check below fails
 	}
 	reply.Term = n.currentTerm
 	reply.Success = false
@@ -507,6 +596,9 @@ func (n *Node) HandleAppendEntries(args *AppendEntriesArgs, reply *AppendEntries
 		return
 	}
 	reply.Success = true
+	if len(args.Entries) > 0 {
+		n.persist() // log changed; heartbeats (empty) don't touch disk
+	}
 
 	// Rule 5: advance commit to min(leaderCommit, index of last new entry).
 	if args.LeaderCommit > n.commitIndex {
@@ -522,6 +614,7 @@ func (n *Node) HandleInstallSnapshot(args *InstallSnapshotArgs, reply *InstallSn
 
 	if args.Term > n.currentTerm {
 		n.becomeFollower(args.Term)
+		n.persist()
 	}
 	reply.Term = n.currentTerm
 	if args.Term < n.currentTerm {
@@ -546,6 +639,7 @@ func (n *Node) HandleInstallSnapshot(args *InstallSnapshotArgs, reply *InstallSn
 	if args.LastIncludedIndex > n.lastApplied {
 		n.lastApplied = args.LastIncludedIndex
 	}
+	n.persist() // snapshot + compacted log are persistent state
 }
 
 // Propose submits a client command. Leader appends locally and returns its
@@ -557,6 +651,7 @@ func (n *Node) Propose(command []byte) (index int, term int, isLeader bool) {
 		return 0, n.currentTerm, false
 	}
 	idx := n.log.AppendLocal(n.currentTerm, command)
+	n.persist() // new log entry is persistent state
 	// In a single-node cluster this is already committable; in a multi-node one
 	// it's a no-op until peers ack. Either way, never block the caller here.
 	n.advanceCommitIndex()

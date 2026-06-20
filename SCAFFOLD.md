@@ -52,3 +52,21 @@ returns `v`. Order of implementation and paper sections: see `READING_MAP.md`.
 Make a card from every bug *you* hit here — not from the paper. The classic ones
 are pre-seeded as failing assertions (e.g. "don't truncate matching entries on a
 duplicate AppendEntries"). When one bites you, that's a card.
+
+## Completeness & scope (be honest if you show this off)
+
+**Implemented & tested:** leader election, log replication (with fast backup),
+the commit rules incl. the §5.4.2 current-term restriction, log matching,
+client-session dedup (§8), **disk persistence / crash recovery** (Figure-2
+persistent state, atomic write+rename), **snapshotting + log compaction** (§7,
+triggered by `SnapshotThreshold`), consistent hashing. `go test ./...` green.
+
+**Deliberately NOT included** (outside this project's README scope — don't claim them):
+- **Cluster membership changes** (§6 joint consensus / single-server changes). The
+  cluster is static; add config-entry handling if you want dynamic membership.
+- **ReadIndex / lease reads.** Linearizable reads here go through the log (correct,
+  just an extra round-trip). The §8 ReadIndex optimization is a follow-up.
+- **6.5840-grade test rigor.** Tests cover the happy paths + one failover + crash
+  recovery + compaction — not the full unreliable-network / concurrent-client
+  battery. Passing these ≠ passing the MIT labs.
+- **Race-detector run** (needs cgo/gcc on this box).
