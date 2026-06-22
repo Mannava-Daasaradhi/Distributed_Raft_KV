@@ -38,9 +38,19 @@ No Docker required (just Go + `curl`). This boots a real 5-node cluster, commits
 write, **`kill -9`s the leader**, and proves a new leader is elected in well under
 two seconds with the data fully intact:
 
+<p align="center">
+  <img src="docs/demo.svg" width="680"
+       alt="Live demo: a 5-node Raft cluster elects a leader, the leader is killed with kill -9, a new leader is elected in under 2 seconds, and the committed write survives the failover">
+</p>
+
+Run it yourself (needs only Go + `curl`):
+
 ```bash
 make demo        # or: bash scripts/demo.sh
 ```
+
+<details>
+<summary>Full text output</summary>
 
 ```text
 Distributed_Raft_KV — live failover demo
@@ -75,6 +85,8 @@ New leader node0 elected in 386 ms  ✔  (Done_When: < 2000 ms)
 
 PASS — write committed before the crash survived leader failover.
 ```
+
+</details>
 
 ### Run the 5-node cluster (Docker)
 
