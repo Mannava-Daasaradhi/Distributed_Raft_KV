@@ -32,6 +32,50 @@ cluster with a chaos test for the headline guarantee.
 
 ## Quickstart
 
+### One-command demo — watch the leader crash and the cluster heal
+
+No Docker required (just Go + `curl`). This boots a real 5-node cluster, commits a
+write, **`kill -9`s the leader**, and proves a new leader is elected in well under
+two seconds with the data fully intact:
+
+```bash
+make demo        # or: bash scripts/demo.sh
+```
+
+```text
+Distributed_Raft_KV — live failover demo
+
+1. Booting a 5-node cluster…
+────────────────────────────────────────────────────────
+  node   role        http
+  node0  FOLLOWER    :8001
+  node1  FOLLOWER    :8002
+  node2  FOLLOWER    :8003
+  node3  LEADER      :8004  ◀
+  node4  FOLLOWER    :8005
+────────────────────────────────────────────────────────
+Elected node3 as leader.
+
+2. SET founder="ada lovelace" via node3…
+   GET founder → "ada lovelace"
+
+3. kill -9 the leader (node3) and time re-election…
+────────────────────────────────────────────────────────
+  node   role        http
+  node0  LEADER      :8001  ◀
+  node1  FOLLOWER    :8002
+  node2  FOLLOWER    :8003
+  node3  DOWN
+  node4  FOLLOWER    :8005
+────────────────────────────────────────────────────────
+New leader node0 elected in 386 ms  ✔  (Done_When: < 2000 ms)
+
+4. GET founder from the NEW leader (node0)…
+   GET founder → "ada lovelace"
+
+PASS — write committed before the crash survived leader failover.
+```
+
 ### Run the 5-node cluster (Docker)
 
 ```bash

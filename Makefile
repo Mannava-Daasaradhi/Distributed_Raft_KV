@@ -3,7 +3,7 @@
 GO      ?= go
 COMPOSE ?= docker compose -f deploy/docker-compose.yml
 
-.PHONY: help build test race vet fmt cover tidy ci up down status clean
+.PHONY: help build test race vet fmt cover tidy ci demo up down status clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-8s\033[0m %s\n", $$1, $$2}'
@@ -33,6 +33,9 @@ tidy: ## Tidy go.mod
 
 ci: vet test ## What CI runs locally (vet + test); use `make race` for the full check
 	@gofmt -l . | (! grep .) && echo "gofmt: clean"
+
+demo: ## Live failover demo: 5-node cluster, kill the leader, prove data survives (needs only Go + curl)
+	@bash scripts/demo.sh
 
 up: ## Build images and start the 5-node cluster
 	$(COMPOSE) up --build -d
